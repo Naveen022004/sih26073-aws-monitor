@@ -101,15 +101,24 @@ def analyse_uploaded_csv(uploaded_file, baseline):
 
     # Fit a fresh detector on the repository's reference data, never on the
     # uploaded test file. This prevents injected faults contaminating the baseline.
-    detector = AWSIntelligentDetector()
-    detector.fit_baseline(baseline[FEATURES].to_dict(orient="records"))
+    detectors_by_station = {}
+    previous_by_station = {}
+    identical_runs = {}
 
     output_rows = []
-    previous_uploaded_reading = None
-    identical_run = 0
-
     for position, (_, source_row) in enumerate(original.iterrows()):
         row_values = data.iloc[position]
+        station_value = source_row[station_column] if station_column else None
+        station_key = (
+            str(station_value) if pd.notna(station_value) else "__single_station__"
+        )
+        if station_key not in detectors_by_station:
+            station_detector = AWSIntelligentDetector()
+            station_detector.fit_baseline(
+                baseline[FEATURES].to_dict(orient="records")
+            )
+            detectors_by_station[station_key] = station_detector
+        detector = detectors_by_station[station_key]
         missing_features = [
             feature for feature in FEATURES if pd.isna(row_values[feature])
         ]
@@ -123,7 +132,7 @@ def analyse_uploaded_csv(uploaded_file, baseline):
         }
 
         timestamp = source_row[timestamp_column] if timestamp_column else None
-        station_id = source_row[station_column] if station_column else None
+        station_id = station_value
 
         if missing_features:
             # Do not discard incomplete rows: record them as data-quality faults.
@@ -139,10 +148,12 @@ def analyse_uploaded_csv(uploaded_file, baseline):
                 + ". The observation was retained and not passed to the ML model."
             )
             healed = detector._impute(None)
-            previous_uploaded_reading = None
-            identical_run = 0
+            previous_by_station.pop(station_key, None)
+            identical_runs[station_key] = 0
         else:
             reading = {key: float(raw[key]) for key in FEATURES}
+            previous_uploaded_reading = previous_by_station.get(station_key)
+            identical_run = identical_runs.get(station_key, 0)
 
             if previous_uploaded_reading is not None and all(
                 np.isclose(
@@ -179,7 +190,8 @@ def analyse_uploaded_csv(uploaded_file, baseline):
                     healed,
                 ) = detector.process_realtime_reading(reading)
 
-            previous_uploaded_reading = reading
+            previous_by_station[station_key] = reading
+            identical_runs[station_key] = identical_run
 
         result = {
             "Source_Row": position + 1,
