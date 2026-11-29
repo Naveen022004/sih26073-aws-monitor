@@ -37,8 +37,9 @@ The prototype monitors three parameters:
 - **Hybrid detection:** Combine physical-boundary and temporal checks with an Isolation Forest baseline model.
 - **Demonstration scenarios:** Test a temperature spike, frozen sensor, out-of-range humidity, and gradual weather change.
 - **Estimated replacement values:** Display rolling-median estimates for flagged readings.
-- **Data upload:** Load a historical CSV as the model baseline.
-- **Export:** Download session telemetry as a CSV file.
+- **Batch CSV analysis:** Process every uploaded observation against a separate reference baseline, retaining and flagging missing readings.
+- **Complete export:** Download every analysed row with anomaly labels, explanations, estimated replacements, and original input fields.
+- **Live stream export:** Download the separate simulated telemetry session.
 - **Session audit trail:** Review flagged observations, severity, confidence, and explanations.
 
 ## How it works
