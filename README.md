@@ -43,16 +43,23 @@ The prototype monitors three parameters:
 
 ## How it works
 
-The current prototype follows this processing flow:
+The application now has two separate workflows:
 
-1. Load the bundled baseline CSV or upload a historical dataset.
-2. Validate the required columns and retain rows with valid numeric readings.
-3. Fit an Isolation Forest model to the baseline temperature, pressure, and humidity values.
-4. Process the next baseline observation when the user clicks **Generate next reading**.
-5. Apply hard physical limits and temporal checks, followed by multivariate model and dew-point consistency checks.
-6. Display the result, estimated replacement values, charts, and session audit information.
+### Historical CSV batch analysis
 
-The dashboard's scenario selector can inject test values into observations. These are controlled demonstrations, not faults collected from physical sensors.
+1. Upload a CSV and click **Analyse all uploaded rows**.
+2. Map supported column aliases to temperature, pressure, and humidity. Optional timestamp/date and station ID columns are recognised.
+3. Fit a fresh Isolation Forest detector on the bundled reference dataset, not on the uploaded test file.
+4. Process every uploaded row in order, with separate temporal history for each station ID.
+5. Retain missing/non-numeric observations and flag them as data-quality faults instead of silently dropping them.
+6. Detect configured physical-boundary violations, sudden changes, repeated frozen readings, and model outliers.
+7. Review row-level explanations and download the complete analysed CSV, including the original input columns.
+
+### Live demonstration stream
+
+The **Generate next reading** control remains a separate simulated stream. It processes one demonstration observation per click and has its own telemetry export. It does not represent batch analysis of an uploaded file.
+
+The scenario selector injects controlled test values; these are demonstrations, not faults collected from physical sensors.
 
 ## Technology stack
 
@@ -75,19 +82,26 @@ sih26073-aws-monitor/
 
 ## Dataset format
 
-Upload a CSV containing at least 10 valid rows and these numeric columns:
+Upload a CSV with these three weather parameters (one row per observation):
 
 ```csv
-temperature,pressure,humidity
-24.5,1012.8,62.0
-25.1,1012.4,60.5
+station_id,date,temperature,pressure,humidity
+AWS001,2026-11-29 09:00:00,24.5,1012.8,62.0
+AWS001,2026-11-29 09:10:00,25.1,1012.4,60.5
+AWS002,2026-11-29 09:00:00,22.1,1014.2,68.0
 ```
+
+Required numeric parameters and units:
 
 - `temperature`: degrees Celsius
 - `pressure`: hectopascals (hPa)
 - `humidity`: relative humidity in percent
 
-A timestamp column is optional. Rows with missing or non-numeric values in the three required columns are excluded during loading.
+The batch uploader also recognises common aliases such as `temp`, `temp_c`, `atmospheric_pressure`, `pressure_hpa`, `rh`, and `relative_humidity`. Optional time columns include `timestamp`, `date`, `datetime`, and `time`; optional station columns include `station_id`, `station`, and `aws_id`.
+
+Missing or non-numeric sensor values are retained as rows and flagged as **Missing / Invalid Sensor Data**. They are not silently removed. The batch analysis export contains every uploaded row, row-level anomaly fields, estimated replacement values, explanations, and the original input columns prefixed with `Input_`.
+
+The batch workflow uses the bundled `sample_aws_data.csv` as its reference model baseline. Uploaded test data is evaluated against that separate baseline rather than being used to train itself. Each station ID gets its own temporal history.
 
 **Data provenance matters:** Verify the source, station identity, units, collection period, and quality of any uploaded dataset before describing it as real AWS observations. The bundled CSV should not be presented as verified operational Indian AWS data unless its provenance has been independently established.
 
@@ -149,12 +163,12 @@ Open the local URL printed in the terminal (usually http://localhost:8501).
 ## Using the dashboard
 
 1. Start the Streamlit app.
-2. Choose a demonstration station label in the sidebar.
-3. Optionally upload a CSV and select **Load uploaded baseline**.
-4. Select a test scenario.
-5. Click **Generate next reading**.
-6. Review the latest status, charts, telemetry history, and anomaly audit log.
-7. Use **Download telemetry CSV** to export the current session.
+2. For historical data, upload a CSV in the sidebar and click **Analyse all uploaded rows**.
+3. Review the uploaded-row, anomaly, normal, and missing/invalid counts.
+4. Inspect the row-level anomaly results and explanations.
+5. Click **Download complete analysed CSV** to export all processed observations.
+6. For the separate live demonstration, choose a station label and test scenario, then click **Generate next reading**.
+7. Use **Download live telemetry CSV** to export only the live demonstration session.
 
 The station labels are demonstration labels; they do not establish a connection to the named physical locations.
 
