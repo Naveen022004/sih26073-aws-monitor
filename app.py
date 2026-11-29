@@ -1,4 +1,4 @@
-import time
+import io
 
 import numpy as np
 import pandas as pd
@@ -18,31 +18,200 @@ FEATURES = ["temperature", "pressure", "humidity"]
 DEFAULT_DATA = "sample_aws_data.csv"
 MAX_LOG_ROWS = 300
 
+COLUMN_ALIASES = {
+    "temperature": [
+        "temperature", "temp", "temp_c", "temperature_c",
+        "air_temperature", "raw_temp",
+    ],
+    "pressure": [
+        "pressure", "pres", "pressure_hpa", "atmospheric_pressure",
+        "raw_pres",
+    ],
+    "humidity": [
+        "humidity", "rh", "relative_humidity", "humidity_percent",
+        "relative_humidity_percent", "raw_hum",
+    ],
+}
+TIME_ALIASES = ["timestamp", "date", "datetime", "time", "observation_time"]
+STATION_ALIASES = ["station_id", "station", "station_code", "aws_id"]
 
-def load_baseline(uploaded_file=None):
-    """Load and validate the station's historical CSV data."""
-    source = uploaded_file if uploaded_file is not None else DEFAULT_DATA
+
+def load_baseline():
+    """Load the bundled, separate reference dataset used to fit the ML model."""
     try:
-        frame = pd.read_csv(source)
+        frame = pd.read_csv(DEFAULT_DATA)
     except FileNotFoundError as exc:
         raise ValueError(
-            "sample_aws_data.csv was not found. Put it beside app.py or upload a CSV."
+            f"{DEFAULT_DATA} was not found. Keep it in the repository beside app.py."
         ) from exc
     except Exception as exc:
-        raise ValueError(f"Could not read the CSV file: {exc}") from exc
+        raise ValueError(f"Could not read the bundled baseline: {exc}") from exc
 
     missing = [column for column in FEATURES if column not in frame.columns]
     if missing:
-        raise ValueError("CSV is missing required columns: " + ", ".join(missing))
+        raise ValueError("Bundled baseline is missing: " + ", ".join(missing))
 
     for column in FEATURES:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    frame = frame.dropna(subset=FEATURES).reset_index(drop=True)
+    frame = frame.replace([np.inf, -np.inf], np.nan).dropna(subset=FEATURES)
 
     if len(frame) < 10:
-        raise ValueError("At least 10 valid rows are required to train the baseline.")
+        raise ValueError("The bundled baseline needs at least 10 valid observations.")
+    return frame.reset_index(drop=True)
 
-    return frame
+
+def _normalise_column_name(value):
+    return str(value).strip().lower().replace(" ", "_").replace("-", "_")
+
+
+def analyse_uploaded_csv(uploaded_file, baseline):
+    """
+    Analyse every uploaded row against a separate bundled baseline.
+    Missing/invalid readings are preserved and explicitly flagged, not dropped.
+    """
+    try:
+        original = pd.read_csv(io.BytesIO(uploaded_file.getvalue()))
+    except Exception as exc:
+        raise ValueError(f"Could not read uploaded CSV: {exc}") from exc
+
+    if original.empty:
+        raise ValueError("The uploaded CSV has no data rows.")
+
+    lookup = {_normalise_column_name(column): column for column in original.columns}
+    resolved = {}
+    for feature, aliases in COLUMN_ALIASES.items():
+        source_column = next((lookup[name] for name in aliases if name in lookup), None)
+        if source_column is None:
+            raise ValueError(
+                f"Missing {feature} column. Accepted names: {', '.join(aliases)}."
+            )
+        resolved[feature] = source_column
+
+    timestamp_column = next(
+        (lookup[name] for name in TIME_ALIASES if name in lookup), None
+    )
+    station_column = next(
+        (lookup[name] for name in STATION_ALIASES if name in lookup), None
+    )
+
+    data = pd.DataFrame(index=original.index)
+    for feature, source_column in resolved.items():
+        data[feature] = pd.to_numeric(original[source_column], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan)
+
+    # Fit a fresh detector on the repository's reference data, never on the
+    # uploaded test file. This prevents injected faults contaminating the baseline.
+    detector = AWSIntelligentDetector()
+    detector.fit_baseline(baseline[FEATURES].to_dict(orient="records"))
+
+    output_rows = []
+    previous_uploaded_reading = None
+    identical_run = 0
+
+    for position, (_, source_row) in enumerate(original.iterrows()):
+        row_values = data.iloc[position]
+        missing_features = [
+            feature for feature in FEATURES if pd.isna(row_values[feature])
+        ]
+        raw = {
+            feature: (
+                float(row_values[feature])
+                if feature not in missing_features
+                else np.nan
+            )
+            for feature in FEATURES
+        }
+
+        timestamp = source_row[timestamp_column] if timestamp_column else None
+        station_id = source_row[station_column] if station_column else None
+
+        if missing_features:
+            # Do not discard incomplete rows: record them as data-quality faults.
+            detector.total_frames += 1
+            detector.fault_count += 1
+            anomaly = True
+            severity = 1.0
+            confidence = 0.99
+            cause = "Missing / Invalid Sensor Data"
+            explanation = (
+                "Missing or non-numeric value in: "
+                + ", ".join(missing_features)
+                + ". The observation was retained and not passed to the ML model."
+            )
+            healed = detector._impute(None)
+            previous_uploaded_reading = None
+            identical_run = 0
+        else:
+            reading = {key: float(raw[key]) for key in FEATURES}
+
+            if previous_uploaded_reading is not None and all(
+                np.isclose(
+                    reading[key], previous_uploaded_reading[key],
+                    rtol=0.0, atol=1e-6,
+                )
+                for key in FEATURES
+            ):
+                identical_run += 1
+            else:
+                identical_run = 1
+
+            # Three identical consecutive complete observations are a likely
+            # frozen sensor/communication lock. Flag the third and later repeats.
+            if identical_run >= 3:
+                detector.total_frames += 1
+                detector.fault_count += 1
+                anomaly = True
+                severity = 0.85
+                confidence = 0.95
+                cause = "Frozen Sensor / Comm Lock"
+                explanation = (
+                    f"All three weather parameters repeated unchanged for "
+                    f"{identical_run} consecutive uploaded rows."
+                )
+                healed = detector._impute(None)
+            else:
+                (
+                    anomaly,
+                    severity,
+                    confidence,
+                    cause,
+                    explanation,
+                    healed,
+                ) = detector.process_realtime_reading(reading)
+
+            previous_uploaded_reading = reading
+
+        result = {
+            "Source_Row": position + 1,
+            "Timestamp": timestamp,
+            "Station_ID": station_id,
+            "Raw_Temp": raw["temperature"],
+            "Raw_Pres": raw["pressure"],
+            "Raw_Hum": raw["humidity"],
+            "Healed_Temp": healed["temperature"],
+            "Healed_Pres": healed["pressure"],
+            "Healed_Hum": healed["humidity"],
+            "Anomaly": bool(anomaly),
+            "Severity": float(severity),
+            "Confidence": float(confidence),
+            "Root_Cause": cause,
+            "Explanation": explanation,
+        }
+        # Keep original uploaded columns in the export for traceability.
+        for column in original.columns:
+            result[f"Input_{column}"] = source_row[column]
+        output_rows.append(result)
+
+    results = pd.DataFrame(output_rows)
+    summary = {
+        "total": len(results),
+        "anomalies": int(results["Anomaly"].sum()),
+        "normal": int((~results["Anomaly"]).sum()),
+        "missing_or_invalid": int(
+            results["Root_Cause"].eq("Missing / Invalid Sensor Data").sum()
+        ),
+    }
+    return results, summary
 
 
 def initialise(data):
@@ -71,8 +240,6 @@ def next_reading(scenario):
         history = st.session_state.detector.history
         if history:
             frozen = history[-1].copy()
-            # Prepare a reproducible frozen-bus test for the detector's
-            # three-frame comparison without indexing a short history.
             while len(history) < 3:
                 history.insert(0, frozen.copy())
             history[-3:] = [frozen.copy(), frozen.copy(), frozen.copy()]
@@ -84,7 +251,6 @@ def next_reading(scenario):
             "pressure": previous["pressure"] - 0.3,
             "humidity": min(99.0, previous["humidity"] + 1.5),
         }
-
     return reading
 
 
@@ -121,7 +287,6 @@ st.caption(
     "SIH26073 · Hybrid rule-based checks and Isolation Forest baseline detection"
 )
 
-# Initialise from the bundled CSV, or let the user provide their own dataset.
 if "detector" not in st.session_state:
     try:
         initialise(load_baseline())
@@ -131,29 +296,45 @@ if "detector" not in st.session_state:
         st.stop()
 
 with st.sidebar:
-    st.header("Station controls")
-    station_id = st.selectbox(
-        "Station node",
-        ["AWS-PB-01 (Ludhiana)", "AWS-HP-04 (Shimla)", "AWS-RJ-09 (Jodhpur)"],
+    st.header("Historical CSV analysis")
+    uploaded = st.file_uploader(
+        "Upload AWS observations",
+        type=["csv"],
+        help=(
+            "Upload a CSV with temperature, pressure and humidity columns. "
+            "Optional timestamp/date and station_id columns are supported."
+        ),
+        key="batch_csv_uploader",
     )
-    st.caption("The selected station label is for dashboard demonstration.")
-
-    uploaded = st.file_uploader("Use another historical CSV", type=["csv"])
-    if st.button("Load uploaded baseline", use_container_width=True):
+    if st.button("Analyse all uploaded rows", type="primary", use_container_width=True):
         if uploaded is None:
             st.warning("Choose a CSV file first.")
         else:
             try:
-                new_data = load_baseline(uploaded)
-                initialise(new_data)
-                st.session_state.data_source = uploaded.name
-                st.success(f"Loaded {len(new_data)} valid rows.")
-                st.rerun()
+                batch_results, batch_summary = analyse_uploaded_csv(
+                    uploaded, st.session_state.baseline
+                )
+                st.session_state.batch_results = batch_results
+                st.session_state.batch_summary = batch_summary
+                st.session_state.batch_filename = uploaded.name
+                st.success(
+                    f"Analysed all {batch_summary['total']} uploaded rows."
+                )
             except ValueError as error:
                 st.error(str(error))
 
+    if st.button("Clear batch results", use_container_width=True):
+        st.session_state.pop("batch_results", None)
+        st.session_state.pop("batch_summary", None)
+        st.session_state.pop("batch_filename", None)
+
     st.divider()
-    st.subheader("Test scenario")
+    st.header("Live demonstration")
+    station_id = st.selectbox(
+        "Station node",
+        ["AWS-PB-01 (Ludhiana)", "AWS-HP-04 (Shimla)", "AWS-RJ-09 (Jodhpur)"],
+    )
+    st.caption("Station labels are demonstration labels, not live connections.")
     scenario = st.selectbox(
         "Next observation",
         [
@@ -164,16 +345,112 @@ with st.sidebar:
             "Storm-front test (gradual valid change)",
         ],
     )
-    generate = st.button(
-        "▶ Generate next reading", type="primary", use_container_width=True
-    )
+    generate = st.button("▶ Generate next reading", use_container_width=True)
     if st.button("Reset telemetry", use_container_width=True):
-        current_data = st.session_state.baseline
-        initialise(current_data)
+        initialise(st.session_state.baseline)
         st.rerun()
 
 if generate:
     process_one_frame(scenario)
+
+# Batch analysis is separate from the live demonstration stream.
+st.header("📂 Uploaded dataset analysis")
+if "batch_results" in st.session_state:
+    batch = st.session_state.batch_results
+    summary = st.session_state.batch_summary
+    st.caption(
+        f"File: **{st.session_state.batch_filename}** · "
+        "Every source row is retained in the analysis and export."
+    )
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Uploaded rows", summary["total"])
+    b2.metric("Detected anomalies", summary["anomalies"])
+    b3.metric("Normal rows", summary["normal"])
+    b4.metric("Missing/invalid rows", summary["missing_or_invalid"])
+
+    if summary["anomalies"]:
+        st.warning(
+            f"{summary['anomalies']} of {summary['total']} observations were flagged. "
+            "Review the root-cause explanations before treating any replacement "
+            "value as trustworthy."
+        )
+    else:
+        st.success("No observations were flagged by the configured checks.")
+
+    st.subheader("Batch anomaly results")
+    display_columns = [
+        "Source_Row", "Timestamp", "Station_ID", "Raw_Temp", "Raw_Pres",
+        "Raw_Hum", "Anomaly", "Severity", "Confidence", "Root_Cause",
+        "Healed_Temp", "Healed_Pres", "Healed_Hum",
+    ]
+    st.dataframe(
+        batch[display_columns],
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.download_button(
+        "⬇ Download complete analysed CSV",
+        data=batch.to_csv(index=False).encode("utf-8"),
+        file_name="aws_batch_analysis_results.csv",
+        mime="text/csv",
+        use_container_width=True,
+        key="download_batch_results",
+    )
+
+    if summary["total"]:
+        chart = go.Figure()
+        chart.add_trace(
+            go.Scatter(
+                x=batch["Source_Row"], y=batch["Raw_Temp"],
+                mode="lines+markers", name="Raw temperature",
+            )
+        )
+        chart.add_trace(
+            go.Scatter(
+                x=batch["Source_Row"], y=batch["Healed_Temp"],
+                mode="lines", name="Estimated temperature",
+                line={"dash": "dash"},
+            )
+        )
+        flagged = batch[batch["Anomaly"]]
+        if not flagged.empty:
+            chart.add_trace(
+                go.Scatter(
+                    x=flagged["Source_Row"], y=flagged["Raw_Temp"],
+                    mode="markers", name="Flagged observations",
+                    marker={"symbol": "x", "size": 12},
+                )
+            )
+        chart.update_layout(
+            title="Uploaded temperature observations",
+            xaxis_title="Source row",
+            yaxis_title="Temperature (°C)",
+            height=360,
+        )
+        st.plotly_chart(chart, use_container_width=True)
+        with st.expander("Review anomaly explanations"):
+            flagged_columns = [
+                "Source_Row", "Root_Cause", "Severity", "Confidence", "Explanation"
+            ]
+            st.dataframe(
+                batch.loc[batch["Anomaly"], flagged_columns],
+                use_container_width=True,
+                hide_index=True,
+            )
+else:
+    st.info(
+        "Upload a historical AWS CSV in the sidebar and click "
+        "**Analyse all uploaded rows**. This batch workflow analyses the complete "
+        "file; it does not merely load it as a training baseline."
+    )
+
+st.divider()
+st.header("📡 Live telemetry demonstration")
+st.caption(
+    f"Active node: **{station_id}** · Reference baseline: "
+    f"**{st.session_state.data_source}** · "
+    f"{len(st.session_state.baseline)} valid reference observations"
+)
 
 detector = st.session_state.detector
 logs = st.session_state.stream_log
@@ -181,15 +458,9 @@ latest = logs[-1] if logs else None
 health_score = max(
     0.0,
     round(
-        100.0
-        * (1.0 - detector.fault_count / max(1, detector.total_frames)),
+        100.0 * (1.0 - detector.fault_count / max(1, detector.total_frames)),
         1,
     ),
-)
-
-st.caption(
-    f"Active node: **{station_id}** · Baseline: **{st.session_state.data_source}** "
-    f"· {len(st.session_state.baseline)} valid observations"
 )
 
 m1, m2, m3, m4 = st.columns(4)
@@ -221,7 +492,6 @@ else:
 if logs:
     stream = pd.DataFrame(logs)
     left, right = st.columns(2)
-
     with left:
         fig_temp = go.Figure()
         fig_temp.add_trace(
@@ -238,7 +508,7 @@ if logs:
             )
         )
         fig_temp.update_layout(
-            title="Temperature: observed vs estimated",
+            title="Live temperature: observed vs estimated",
             height=340, xaxis_title="Time", yaxis_title="°C",
         )
         st.plotly_chart(fig_temp, use_container_width=True)
@@ -254,28 +524,31 @@ if logs:
         fig_ph.add_trace(
             go.Scatter(
                 x=stream["Timestamp"], y=stream["Raw_Hum"],
-                mode="lines+markers", name="Humidity (%)",
-                yaxis="y2",
+                mode="lines+markers", name="Humidity (%)", yaxis="y2",
             )
         )
         fig_ph.update_layout(
-            title="Pressure and relative humidity",
+            title="Live pressure and relative humidity",
             height=340,
             yaxis={"title": "hPa"},
             yaxis2={"title": "%", "overlaying": "y", "side": "right"},
         )
         st.plotly_chart(fig_ph, use_container_width=True)
 
-    st.subheader("Telemetry history")
-    st.dataframe(stream.sort_values("Timestamp", ascending=False), use_container_width=True)
+    st.subheader("Live telemetry history")
+    st.dataframe(
+        stream.sort_values("Timestamp", ascending=False),
+        use_container_width=True,
+    )
     st.download_button(
-        "Download telemetry CSV",
+        "Download live telemetry CSV",
         data=stream.to_csv(index=False).encode("utf-8"),
         file_name="aws_telemetry_log.csv",
         mime="text/csv",
+        key="download_live_log",
     )
 
-st.subheader("🚨 Anomaly audit log")
+st.subheader("🚨 Live anomaly audit log")
 if st.session_state.alert_log:
     alerts = pd.DataFrame(st.session_state.alert_log)
     st.dataframe(
@@ -287,12 +560,13 @@ if st.session_state.alert_log:
         hide_index=True,
     )
 else:
-    st.info("No anomalies have been recorded in this session.")
+    st.info("No live demonstration anomalies have been recorded in this session.")
 
 with st.expander("About this prototype and its data"):
     st.write(
-        "The dashboard trains an Isolation Forest model on the supplied CSV and "
-        "combines its output with rule-based sensor checks. Test scenarios are "
-        "simulated fault injections, not live station telemetry. Verify the "
-        "provenance of the baseline CSV before presenting it as real AWS data."
+        "The batch uploader analyses every uploaded CSV row against the separate "
+        "bundled reference baseline. Missing/non-numeric readings are retained and "
+        "flagged. The live demonstration stream is a separate workflow. Test "
+        "scenarios are simulated fault injections, not live station telemetry. "
+        "Verify dataset provenance before presenting data as real AWS observations."
     )
