@@ -117,6 +117,10 @@ def analyse_uploaded_csv(uploaded_file, baseline):
             station_detector.fit_baseline(
                 baseline[FEATURES].to_dict(orient="records")
             )
+            # Keep the trained model, but do not compare the first uploaded row
+            # with the final row of an unrelated bundled reference time series.
+            # Temporal/frozen-sensor checks must use this station's uploaded rows.
+            station_detector.history = []
             detectors_by_station[station_key] = station_detector
         detector = detectors_by_station[station_key]
         missing_features = [
