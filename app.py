@@ -298,10 +298,50 @@ def process_one_frame(scenario):
     st.session_state.last_reading = reading
 
 
-st.title("🌦️ Intelligent AWS Anomaly & Sensor Health Monitor")
-st.caption(
-    "SIH26073 · Hybrid rule-based checks and Isolation Forest baseline detection"
-)
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+:root { --ink:#eaf1ff; --muted:#9aabc4; --line:rgba(148,163,184,.18); --panel:rgba(17,31,54,.72); --cyan:#55d6e8; --blue:#779cff; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+.stApp { background: radial-gradient(ellipse at 12% 0%,rgba(36,91,145,.24),transparent 36%),radial-gradient(ellipse at 92% 8%,rgba(21,130,133,.13),transparent 30%),#07111f; color:var(--ink); }
+[data-testid="stHeader"] { background:transparent; }
+.block-container { max-width:1440px; padding-top:2rem; padding-bottom:3rem; }
+h1,h2,h3 { font-family:'Space Grotesk',sans-serif !important; letter-spacing:-.035em; }
+h1 { font-size:2.45rem !important; line-height:1.12 !important; }
+h2 { font-size:1.55rem !important; margin-top:.5rem !important; }
+[data-testid="stMetric"] { background:linear-gradient(145deg,rgba(24,43,70,.9),rgba(12,25,44,.9)); border:1px solid var(--line); border-radius:16px; padding:17px 18px; box-shadow:0 10px 30px rgba(0,0,0,.12); }
+[data-testid="stMetricLabel"] p { color:#a9bad1 !important; font-size:.82rem !important; }
+[data-testid="stMetricValue"] { color:#f3f7ff !important; font-family:'Space Grotesk',sans-serif; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#0c1b30,#091525); border-right:1px solid var(--line); }
+[data-testid="stSidebar"] h2,[data-testid="stSidebar"] h3 { color:#eaf1ff; }
+.stButton>button,.stDownloadButton>button { border-radius:11px; border:1px solid rgba(119,156,255,.32); min-height:2.7rem; font-weight:600; }
+.stButton>button[kind="primary"] { background:linear-gradient(100deg,#2878c7,#1aa6ad); border:0; color:white; }
+.stButton>button:hover,.stDownloadButton>button:hover { border-color:var(--cyan); color:white; }
+[data-testid="stFileUploader"] section { background:rgba(18,34,57,.65); border:1px dashed rgba(119,156,255,.4); border-radius:14px; }
+[data-testid="stDataFrame"],[data-testid="stPlotlyChart"] { border:1px solid var(--line); border-radius:15px; overflow:hidden; background:rgba(12,25,44,.5); }
+[data-testid="stExpander"] { border:1px solid var(--line); border-radius:13px; background:rgba(17,31,54,.45); }
+.hero { padding:26px 30px; border:1px solid rgba(119,156,255,.25); border-radius:22px; background:linear-gradient(115deg,rgba(22,54,88,.95),rgba(12,42,58,.92) 58%,rgba(13,37,55,.9)); margin-bottom:1.2rem; box-shadow:0 18px 55px rgba(0,0,0,.18); }
+.eyebrow { color:#75dce8; font-size:.75rem; font-weight:700; letter-spacing:.16em; text-transform:uppercase; margin-bottom:.7rem; }
+.hero p { color:#b8c9df; font-size:1rem; margin:.55rem 0 0 0; }
+.pill { display:inline-block; border:1px solid rgba(85,214,232,.32); background:rgba(85,214,232,.09); color:#8ce8ef; padding:5px 10px; border-radius:999px; font-size:.72rem; font-weight:700; letter-spacing:.04em; margin-right:6px; }
+.section-note { color:#9aabc4; font-size:.9rem; margin-top:-.5rem; margin-bottom:1rem; }
+hr { border-color:var(--line) !important; }
+@media(max-width:700px){ h1{font-size:1.8rem !important;} .hero{padding:21px;} }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="hero">
+  <div class="eyebrow">SIH26073 · Weather intelligence platform</div>
+  <h1>Atmospheric Sensor Intelligence</h1>
+  <p>Monitor weather observations, investigate sensor anomalies, and review data quality through a hybrid rules + machine-learning workflow.</p>
+  <div style="margin-top:17px">
+    <span class="pill">HYBRID AI</span><span class="pill">ISOLATION FOREST</span><span class="pill">SENSOR HEALTH</span><span class="pill">CSV ANALYSIS</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
 
 if "detector" not in st.session_state:
     try:
@@ -312,7 +352,7 @@ if "detector" not in st.session_state:
         st.stop()
 
 with st.sidebar:
-    st.header("Historical CSV analysis")
+    st.markdown("### 📁 Historical data")
     uploaded = st.file_uploader(
         "Upload AWS observations",
         type=["csv"],
@@ -345,7 +385,7 @@ with st.sidebar:
         st.session_state.pop("batch_filename", None)
 
     st.divider()
-    st.header("Live demonstration")
+    st.markdown("### 📡 Telemetry simulator")
     station_id = st.selectbox(
         "Station node",
         ["AWS-PB-01 (Ludhiana)", "AWS-HP-04 (Shimla)", "AWS-RJ-09 (Jodhpur)"],
@@ -370,7 +410,8 @@ if generate:
     process_one_frame(scenario)
 
 # Batch analysis is separate from the live demonstration stream.
-st.header("📂 Uploaded dataset analysis")
+st.header("Historical data intelligence")
+st.markdown("<div class=\"section-note\">Batch analysis · Every uploaded row is retained, classified, and available for export.</div>", unsafe_allow_html=True)
 if "batch_results" in st.session_state:
     batch = st.session_state.batch_results
     summary = st.session_state.batch_summary
@@ -393,7 +434,7 @@ if "batch_results" in st.session_state:
     else:
         st.success("No observations were flagged by the configured checks.")
 
-    st.subheader("Batch anomaly results")
+    st.subheader("Observation review")
     display_columns = [
         "Source_Row", "Timestamp", "Station_ID", "Raw_Temp", "Raw_Pres",
         "Raw_Hum", "Anomaly", "Severity", "Confidence", "Root_Cause",
@@ -441,7 +482,7 @@ if "batch_results" in st.session_state:
             title="Uploaded temperature observations",
             xaxis_title="Source row",
             yaxis_title="Temperature (°C)",
-            height=360,
+            height=380, template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font={"color":"#dce8f8"},
         )
         st.plotly_chart(chart, use_container_width=True)
         with st.expander("Review anomaly explanations"):
@@ -461,7 +502,8 @@ else:
     )
 
 st.divider()
-st.header("📡 Live telemetry demonstration")
+st.header("Live telemetry laboratory")
+st.markdown("<div class=\"section-note\">Interactive simulation · Generate controlled readings to explore the detector response.</div>", unsafe_allow_html=True)
 st.caption(
     f"Active node: **{station_id}** · Reference baseline: "
     f"**{st.session_state.data_source}** · "
@@ -525,7 +567,7 @@ if logs:
         )
         fig_temp.update_layout(
             title="Live temperature: observed vs estimated",
-            height=340, xaxis_title="Time", yaxis_title="°C",
+            height=360, xaxis_title="Time", yaxis_title="°C", template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font={"color":"#dce8f8"},
         )
         st.plotly_chart(fig_temp, use_container_width=True)
 
@@ -547,11 +589,11 @@ if logs:
             title="Live pressure and relative humidity",
             height=340,
             yaxis={"title": "hPa"},
-            yaxis2={"title": "%", "overlaying": "y", "side": "right"},
+            yaxis2={"title": "%", "overlaying": "y", "side": "right"}, template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font={"color":"#dce8f8"},
         )
         st.plotly_chart(fig_ph, use_container_width=True)
 
-    st.subheader("Live telemetry history")
+    st.subheader("Telemetry timeline")
     st.dataframe(
         stream.sort_values("Timestamp", ascending=False),
         use_container_width=True,
@@ -564,7 +606,7 @@ if logs:
         key="download_live_log",
     )
 
-st.subheader("🚨 Live anomaly audit log")
+st.subheader("🚨 Alert investigation log")
 if st.session_state.alert_log:
     alerts = pd.DataFrame(st.session_state.alert_log)
     st.dataframe(
