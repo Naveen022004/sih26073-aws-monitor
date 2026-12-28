@@ -7,6 +7,7 @@ A Streamlit-based academic prototype for exploring anomaly detection in Automati
 ## Table of contents
 
 - [Overview](#overview)
+- [Architecture](#architecture)
 - [Key features](#key-features)
 - [How it works](#how-it-works)
 - [Technology stack](#technology-stack)
@@ -30,6 +31,18 @@ The prototype monitors three parameters:
 | Temperature | °C |
 | Atmospheric pressure | hPa |
 | Relative humidity | % |
+
+## Architecture
+
+```text
+CSV upload ──► schema/alias mapping ──► row validation ──► hybrid detector ──► results + export
+                                                  ▲
+Bundled reference CSV ──► Isolation Forest baseline ┘
+
+Simulated telemetry ──► scenario generator ──► same detector ──► session history + alert log
+```
+
+The historical batch workflow and telemetry simulator are intentionally separate. Uploaded data is evaluated against the bundled reference baseline; it is not used to retrain that baseline during analysis.
 
 ## Key features
 
@@ -159,7 +172,7 @@ Open the local URL printed in the terminal (usually http://localhost:8501).
 4. Select branch `main` and main file path `app.py`.
 5. Deploy and review the application logs if dependency installation or startup fails.
 
-**Live demo:** No verified public app URL is listed yet. Add the deployed application URL here after confirming that it is publicly accessible.
+**Live demo:** [Open the AWS Anomaly Monitor](https://sih26073-aws-monitor-28sj4xdrevkxlstecef5w3.streamlit.app/). Availability depends on the Streamlit Community Cloud deployment status.
 
 ## Using the dashboard
 
@@ -189,7 +202,7 @@ The station labels are demonstration labels; they do not establish a connection 
 - Add station metadata, configurable sensor limits, and unit validation.
 - Evaluate detection performance with suitable metrics and documented test data.
 - Expand fault explanations and sensor-specific diagnostics.
-- Add automated tests and publish a verified live demonstration.
+- Add traceable, labelled AWS datasets and station-level metadata.\n- Validate detection performance using documented test sets and appropriate metrics.\n- Connect to authenticated live telemetry only after a reliable ingestion and monitoring layer is implemented.
 
 ## Author
 
