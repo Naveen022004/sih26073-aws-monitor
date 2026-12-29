@@ -288,7 +288,7 @@ def process_one_frame(scenario, station_id):
     is_anomaly, severity, confidence, cause, explanation, healed = result
 
     record = {
-        "Alert_ID": f"ALT-{len(st.session_state.stream_log) + 1:04d}",
+        "Alert_ID": f"ALT-{st.session_state.step:06d}",
         "Status": "Open" if is_anomaly else "Normal",
         "Timestamp": pd.Timestamp.now(),
         "Station_ID": station_id,
@@ -326,6 +326,10 @@ h1,h2,h3 { font-family:'Space Grotesk',sans-serif !important; letter-spacing:-.0
 h1 { font-size:2.45rem !important; line-height:1.12 !important; }
 h2 { font-size:1.55rem !important; margin-top:.5rem !important; }
 [data-testid="stMetric"] { background:linear-gradient(145deg,rgba(24,43,70,.9),rgba(12,25,44,.9)); border:1px solid var(--line); border-radius:16px; padding:17px 18px; box-shadow:0 10px 30px rgba(0,0,0,.12); }
+@keyframes riseIn { from { opacity:0; transform:translateY(9px); } to { opacity:1; transform:translateY(0); } }
+.hero { animation:riseIn .65s ease-out both; }
+[data-testid="stMetric"] { animation:riseIn .55s ease-out both; }
+@media(prefers-reduced-motion:reduce){ .hero,[data-testid="stMetric"] { animation:none !important; } }
 [data-testid="stMetricLabel"] p { color:#a9bad1 !important; font-size:.82rem !important; }
 [data-testid="stMetricValue"] { color:#f3f7ff !important; font-family:'Space Grotesk',sans-serif; }
 [data-testid="stSidebar"] { background:linear-gradient(180deg,#0c1b30,#091525); border-right:1px solid var(--line); }
@@ -567,6 +571,7 @@ else:
 
 if logs:
     stream = pd.DataFrame(logs)
+    stream = stream[stream["Station_ID"] == station_id].copy()
     left, right = st.columns(2)
     with left:
         fig_temp = go.Figure()
