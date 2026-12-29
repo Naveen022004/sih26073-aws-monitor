@@ -5,7 +5,7 @@ import numpy as np
 from detector import AWSIntelligentDetector
 
 
-def baseline_rows(count=20):
+def baseline_rows(count=40):
     return [
         {
             "temperature": 20.0 + (index % 5) * 0.2,
@@ -17,11 +17,12 @@ def baseline_rows(count=20):
 
 
 class DetectorInputValidationTests(unittest.TestCase):
-    def test_valid_baseline_trains_detector(self):
+    def test_valid_baseline_trains_scaled_detector(self):
         detector = AWSIntelligentDetector()
         detector.fit_baseline(baseline_rows())
         self.assertTrue(detector.is_trained)
-        self.assertEqual(len(detector.history), 20)
+        self.assertEqual(len(detector.history), 30)
+        self.assertIn("standardscaler", detector.model.named_steps)
 
     def test_baseline_rejects_too_few_rows(self):
         with self.assertRaisesRegex(ValueError, "at least 10"):
@@ -31,6 +32,12 @@ class DetectorInputValidationTests(unittest.TestCase):
         rows = baseline_rows()
         rows[0]["temperature"] = np.nan
         with self.assertRaisesRegex(ValueError, "finite numeric"):
+            AWSIntelligentDetector().fit_baseline(rows)
+
+    def test_baseline_rejects_out_of_range_values(self):
+        rows = baseline_rows()
+        rows[0]["humidity"] = 120
+        with self.assertRaisesRegex(ValueError, "within"):
             AWSIntelligentDetector().fit_baseline(rows)
 
     def test_reading_rejects_missing_field_without_changing_state(self):
@@ -49,7 +56,7 @@ class DetectorInputValidationTests(unittest.TestCase):
                     detector.process_realtime_reading(reading)
                 self.assertEqual(detector.total_frames, 0)
 
-    def test_out_of_range_reading_is_still_flagged(self):
+    def test_out_of_range_reading_is_flagged(self):
         detector = AWSIntelligentDetector()
         result = detector.process_realtime_reading(
             {"temperature": 20, "pressure": 1012, "humidity": 120}
@@ -57,6 +64,39 @@ class DetectorInputValidationTests(unittest.TestCase):
         self.assertTrue(result[0])
         self.assertEqual(result[3], "Hard Boundary Fault")
         self.assertEqual(detector.total_frames, 1)
+
+    def test_dew_point_is_not_above_air_temperature(self):
+        for temperature in (-5, 0, 20, 40):
+            for humidity in (10, 50, 100):
+                dew_point = AWSIntelligentDetector.compute_dew_point(
+                    temperature, humidity
+                )
+                self.assertLessEqual(dew_point, temperature + 1e-9)
+
+    def test_dew_point_rejects_invalid_humidity(self):
+        with self.assertRaisesRegex(ValueError, "Humidity"):
+            AWSIntelligentDetector.compute_dew_point(20, 0)
+
+    def test_detector_processes_valid_reading_after_training(self):
+        detector = AWSIntelligentDetector()
+        detector.fit_baseline(baseline_rows())
+        result = detector.process_realtime_reading(
+            {"temperature": 20.4, "pressure": 1010.6, "humidity": 56.0}
+        )
+        self.assertEqual(len(result), 6)
+        self.assertIsInstance(result[0], bool)
+        self.assertEqual(detector.total_frames, 1)
+
+    def test_frozen_stream_is_detected_after_history_is_populated(self):
+        detector = AWSIntelligentDetector()
+        detector.fit_baseline(baseline_rows())
+        detector.history = []
+        reading = {"temperature": 20.0, "pressure": 1010.0, "humidity": 55.0}
+        for _ in range(3):
+            detector.process_realtime_reading(reading)
+        result = detector.process_realtime_reading(reading)
+        self.assertTrue(result[0])
+        self.assertEqual(result[3], "Frozen Sensor / Comm Lock")
 
 
 if __name__ == "__main__":
