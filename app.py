@@ -174,6 +174,7 @@ def analyse_uploaded_csv(uploaded_file, baseline):
             healed = detector._impute(None)
             previous_by_station.pop(station_key, None)
             identical_runs[station_key] = 0
+            detector.reset_history()
         else:
             reading = {key: float(raw[key]) for key in FEATURES}
             previous_uploaded_reading = previous_by_station.get(station_key)
