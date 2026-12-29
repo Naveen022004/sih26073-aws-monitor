@@ -48,6 +48,9 @@ The historical batch workflow and telemetry simulator are intentionally separate
 
 - **Interactive dashboard:** View the latest observation, telemetry history, charts, and anomaly audit log.
 - **Hybrid detection:** Combine physical-boundary and temporal checks with an Isolation Forest baseline model.
+- **Timestamp-aware detection:** Normalise sudden-change checks by elapsed time and flag non-increasing station timestamps.
+- **Gradual sensor-drift detection:** Fit a rolling trend over timestamped observations and flag sustained rates above configurable prototype limits.
+- **Station-specific limits:** Edit temperature, pressure, and humidity bounds independently for each demonstration station.
 - **Demonstration scenarios:** Test a temperature spike, frozen sensor, out-of-range humidity, and gradual weather change.
 - **Estimated replacement values:** Display rolling-median estimates for flagged readings.
 - **Batch CSV analysis:** Process every uploaded observation against a separate reference baseline, retaining and flagging missing readings.
@@ -70,7 +73,9 @@ The application now has two separate workflows:
 3. Fit a fresh Isolation Forest detector on the bundled reference dataset, not on the uploaded test file.
 4. Process every uploaded row in order, with separate temporal history for each station ID.
 5. Retain missing/non-numeric observations and flag them as data-quality faults instead of silently dropping them.
-6. Detect configured physical-boundary violations, sudden changes, repeated frozen readings, and model outliers.
+6. Detect configured physical-boundary violations, elapsed-time-normalised spikes, repeated frozen readings, gradual drift, and model outliers.
+7. When timestamps are supplied, require increasing timestamps per station and use actual elapsed time for change-rate checks. Without timestamps, the detector retains its backward-compatible per-observation change check; drift analysis is skipped.
+8. Configure demonstration physical bounds for each live-simulator station in the sidebar. Uploaded stations use the prototype defaults unless their station configuration is supplied by the application.
 7. Review row-level explanations and download the complete analysed CSV, including the original input columns.
 
 ### Live demonstration stream
@@ -195,18 +200,20 @@ The station labels are demonstration labels; they do not establish a connection 
 - The application is a prototype and does not ingest live AWS telemetry.
 - Fault scenarios are simulated; they are not verified sensor-fault events.
 - The Isolation Forest model is fitted to the selected baseline. Its output depends on the representativeness and quality of that data.
-- The configured physical limits and rate-of-change thresholds are demonstration settings, not universal meteorological standards.
+- The configured station physical limits, hourly change limits, and drift thresholds are demonstration settings, not universal meteorological standards. They require calibration against traceable station metadata and representative observations.
+- Timestamp-aware checks depend on trustworthy timestamps and input row order. The detector flags non-increasing timestamps; it does not silently sort the source data.
+- Drift detection is a rolling linear-trend heuristic. It can miss nonlinear faults and may flag genuine weather trends; it is not a certified sensor-calibration method.
 - The displayed confidence and health index are prototype indicators, not calibrated probabilities or certified sensor-reliability measurements.
 - Rolling-median replacement values are estimates and should not be treated as recovered ground-truth observations.
 - Operational use would require representative labelled datasets, station-specific calibration, validation, monitoring, and domain-expert review.
 
 ## Roadmap
 
-- Validate the detector using traceable, labelled AWS observations.
-- Add station metadata, configurable sensor limits, and unit validation.
-- Evaluate detection performance with suitable metrics and documented test data.
-- Expand fault explanations and sensor-specific diagnostics.
-- Add traceable, labelled AWS datasets and station-level metadata.\n- Validate detection performance using documented test sets and appropriate metrics.\n- Connect to authenticated live telemetry only after a reliable ingestion and monitoring layer is implemented.
+- Validate thresholds and drift behaviour using traceable, labelled AWS observations.
+- Add model evaluation with precision, recall, F1-score, and false-alarm analysis on a documented test set.
+- Add explainable model outputs and station-level diagnostics.
+- Persist alerts and telemetry with an auditable database layer.
+- Connect authenticated live telemetry only after a reliable ingestion and monitoring layer is implemented.
 
 ## Author
 
