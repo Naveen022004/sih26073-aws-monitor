@@ -399,6 +399,17 @@ if "station_detectors" not in st.session_state:
         st.error(str(error))
         st.stop()
 
+# Migrate sessions created by an earlier dashboard version without discarding
+# their station histories or resetting the current monitoring session.
+if "station_limits" not in st.session_state:
+    st.session_state.station_limits = {
+        station_id: {
+            feature: tuple(detector.PHYSICAL_LIMITS[feature])
+            for feature in FEATURES
+        }
+        for station_id, detector in st.session_state.station_detectors.items()
+    }
+
 with st.sidebar:
     st.markdown("### 📁 Historical data")
     uploaded = st.file_uploader(
