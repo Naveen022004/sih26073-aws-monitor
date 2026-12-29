@@ -231,21 +231,28 @@ def analyse_uploaded_csv(uploaded_file, baseline):
 
 
 def initialise(data):
-    detector = AWSIntelligentDetector()
-    detector.fit_baseline(data[FEATURES].to_dict(orient="records"))
-    # The demonstration stream starts with an empty station history. The model
-    # is trained on the reference baseline, but temporal checks must not compare
-    # the first simulated frame with an unrelated baseline observation.
-    detector.history = []
-    st.session_state.detector = detector
+    baseline_rows = data[FEATURES].to_dict(orient="records")
+    station_ids = [
+        "AWS-PB-01 (Ludhiana)",
+        "AWS-HP-04 (Shimla)",
+        "AWS-RJ-09 (Jodhpur)",
+    ]
+    station_detectors = {}
+    for station_id in station_ids:
+        detector = AWSIntelligentDetector()
+        detector.fit_baseline(baseline_rows)
+        detector.history = []
+        station_detectors[station_id] = detector
+
+    st.session_state.station_detectors = station_detectors
     st.session_state.baseline = data
     st.session_state.stream_log = []
     st.session_state.alert_log = []
     st.session_state.step = 0
-    st.session_state.last_reading = None
+    st.session_state.last_reading_by_station = {station_id: None for station_id in station_ids}
 
 
-def next_reading(scenario):
+def next_reading(scenario, station_id):
     """Get the next baseline observation and optionally inject a test fault."""
     data = st.session_state.baseline
     row = data.iloc[st.session_state.step % len(data)]
@@ -257,7 +264,7 @@ def next_reading(scenario):
     elif scenario == "Humidity out of range (120%)":
         reading["humidity"] = 120.0
     elif scenario == "Frozen sensor":
-        history = st.session_state.detector.history
+        history = st.session_state.station_detectors[station_id].history
         if history:
             frozen = history[-1].copy()
             while len(history) < 3:
@@ -265,7 +272,7 @@ def next_reading(scenario):
             history[-3:] = [frozen.copy(), frozen.copy(), frozen.copy()]
             reading = frozen.copy()
     elif scenario == "Storm-front test (gradual valid change)":
-        previous = st.session_state.last_reading or reading
+        previous = st.session_state.last_reading_by_station.get(station_id) or reading
         reading = {
             "temperature": max(-5.0, previous["temperature"] - 0.4),
             "pressure": previous["pressure"] - 0.3,
@@ -275,11 +282,14 @@ def next_reading(scenario):
 
 
 def process_one_frame(scenario, station_id):
-    reading = next_reading(scenario)
-    result = st.session_state.detector.process_realtime_reading(reading)
+    detector = st.session_state.station_detectors[station_id]
+    reading = next_reading(scenario, station_id)
+    result = detector.process_realtime_reading(reading)
     is_anomaly, severity, confidence, cause, explanation, healed = result
 
     record = {
+        "Alert_ID": f"ALT-{len(st.session_state.stream_log) + 1:04d}",
+        "Status": "Open" if is_anomaly else "Normal",
         "Timestamp": pd.Timestamp.now(),
         "Station_ID": station_id,
         "Raw_Temp": reading["temperature"],
@@ -300,7 +310,7 @@ def process_one_frame(scenario, station_id):
     if is_anomaly:
         st.session_state.alert_log.insert(0, record)
         st.session_state.alert_log = st.session_state.alert_log[:MAX_LOG_ROWS]
-    st.session_state.last_reading = reading
+    st.session_state.last_reading_by_station[station_id] = reading
 
 
 
@@ -515,9 +525,12 @@ st.caption(
     f"{len(st.session_state.baseline)} valid reference observations"
 )
 
-detector = st.session_state.detector
 logs = st.session_state.stream_log
-latest = logs[-1] if logs else None
+latest = next(
+    (record for record in reversed(logs) if record["Station_ID"] == station_id),
+    None,
+)
+detector = st.session_state.station_detectors[station_id]
 health_score = max(
     0.0,
     round(
@@ -612,17 +625,115 @@ if logs:
         key="download_live_log",
     )
 
-st.subheader("🚨 Alert investigation log")
-if st.session_state.alert_log:
-    alerts = pd.DataFrame(st.session_state.alert_log)
-    st.dataframe(
-        alerts[
-            ["Timestamp", "Scenario", "Root_Cause", "Severity", "Confidence",
-             "Raw_Temp", "Raw_Pres", "Raw_Hum", "Explanation"]
-        ],
-        use_container_width=True,
-        hide_index=True,
+st.subheader("📊 Monitoring analytics")
+if logs:
+    all_stream = pd.DataFrame(logs)
+    total_readings = len(all_stream)
+    total_alerts = int(all_stream["Anomaly"].sum())
+    analytics_cols = st.columns(4)
+    analytics_cols[0].metric("Total readings", total_readings)
+    analytics_cols[1].metric("Alerts raised", total_alerts)
+    analytics_cols[2].metric(
+        "Alert rate", f"{(100 * total_alerts / max(1, total_readings)):.1f}%"
     )
+    analytics_cols[3].metric(
+        "Stations active", int(all_stream["Station_ID"].nunique())
+    )
+    cause_counts = (
+        all_stream.loc[all_stream["Anomaly"], "Root_Cause"]
+        .value_counts()
+        .rename_axis("Fault category")
+        .reset_index(name="Alerts")
+    )
+    station_counts = (
+        all_stream.groupby("Station_ID", as_index=False)
+        .agg(Readings=("Anomaly", "size"), Alerts=("Anomaly", "sum"))
+    )
+    analytics_left, analytics_right = st.columns(2)
+    with analytics_left:
+        if not cause_counts.empty:
+            cause_chart = go.Figure(go.Bar(
+                x=cause_counts["Fault category"],
+                y=cause_counts["Alerts"],
+                text=cause_counts["Alerts"],
+                textposition="auto",
+            ))
+            cause_chart.update_layout(
+                title="Alert distribution by fault category",
+                height=320,
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font={"color": "#dce8f8"},
+                xaxis_title="Fault category",
+                yaxis_title="Alerts",
+            )
+            st.plotly_chart(cause_chart, use_container_width=True)
+        else:
+            st.info("No alerts yet. Generate a test scenario to populate analytics.")
+    with analytics_right:
+        st.markdown("**Station activity summary**")
+        st.dataframe(station_counts, use_container_width=True, hide_index=True)
+else:
+    st.info("Monitoring analytics will appear after the first simulated reading.")
+
+st.subheader("🚨 Alert investigation and acknowledgement")
+if st.session_state.alert_log:
+    alerts_df = pd.DataFrame(st.session_state.alert_log)
+    filter_cols = st.columns(3)
+    station_filter = filter_cols[0].selectbox(
+        "Filter station",
+        ["All stations"] + sorted(alerts_df["Station_ID"].dropna().unique().tolist()),
+        key="alert_station_filter",
+    )
+    status_filter = filter_cols[1].selectbox(
+        "Alert status", ["All", "Open", "Acknowledged"], key="alert_status_filter"
+    )
+    severity_filter = filter_cols[2].selectbox(
+        "Minimum severity", ["All", "0.50+", "0.80+", "0.95+"],
+        key="alert_severity_filter",
+    )
+    filtered_alerts = alerts_df.copy()
+    if station_filter != "All stations":
+        filtered_alerts = filtered_alerts[filtered_alerts["Station_ID"] == station_filter]
+    if status_filter != "All":
+        filtered_alerts = filtered_alerts[filtered_alerts["Status"] == status_filter]
+    if severity_filter != "All":
+        minimum = float(severity_filter.replace("+", ""))
+        filtered_alerts = filtered_alerts[filtered_alerts["Severity"] >= minimum]
+    st.caption(
+        f"Showing {len(filtered_alerts)} of {len(alerts_df)} recorded alerts. "
+        "Acknowledgement records review status only; it does not change detector output."
+    )
+    if not filtered_alerts.empty:
+        st.dataframe(
+            filtered_alerts[
+                ["Alert_ID", "Timestamp", "Station_ID", "Status", "Scenario",
+                 "Root_Cause", "Severity", "Confidence", "Explanation"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+        open_alerts = filtered_alerts[filtered_alerts["Status"] == "Open"]
+        if not open_alerts.empty:
+            alert_options = {
+                f"{row.Alert_ID} · {row.Station_ID} · {row.Root_Cause}": row.Alert_ID
+                for row in open_alerts.itertuples()
+            }
+            selected_alert_label = st.selectbox(
+                "Select alert to acknowledge",
+                list(alert_options.keys()),
+                key="acknowledge_alert_select",
+            )
+            if st.button("Mark selected alert as acknowledged", key="acknowledge_alert_button"):
+                selected_alert_id = alert_options[selected_alert_label]
+                for alert in st.session_state.alert_log:
+                    if alert["Alert_ID"] == selected_alert_id:
+                        alert["Status"] = "Acknowledged"
+                        break
+                st.rerun()
+    else:
+        st.info("No alerts match the selected filters.")
 else:
     st.info("No live demonstration anomalies have been recorded in this session.")
 
