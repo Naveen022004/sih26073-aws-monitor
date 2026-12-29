@@ -418,6 +418,10 @@ if "station_limits" not in st.session_state:
         }
         for station_id, detector in st.session_state.station_detectors.items()
     }
+if "last_timestamp_by_station" not in st.session_state:
+    st.session_state.last_timestamp_by_station = {
+        station_id: None for station_id in st.session_state.station_detectors
+    }
 
 with st.sidebar:
     st.markdown("### 📁 Historical data")
