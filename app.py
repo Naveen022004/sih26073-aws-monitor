@@ -233,6 +233,10 @@ def analyse_uploaded_csv(uploaded_file, baseline):
 def initialise(data):
     detector = AWSIntelligentDetector()
     detector.fit_baseline(data[FEATURES].to_dict(orient="records"))
+    # The demonstration stream starts with an empty station history. The model
+    # is trained on the reference baseline, but temporal checks must not compare
+    # the first simulated frame with an unrelated baseline observation.
+    detector.history = []
     st.session_state.detector = detector
     st.session_state.baseline = data
     st.session_state.stream_log = []
@@ -270,13 +274,14 @@ def next_reading(scenario):
     return reading
 
 
-def process_one_frame(scenario):
+def process_one_frame(scenario, station_id):
     reading = next_reading(scenario)
     result = st.session_state.detector.process_realtime_reading(reading)
     is_anomaly, severity, confidence, cause, explanation, healed = result
 
     record = {
         "Timestamp": pd.Timestamp.now(),
+        "Station_ID": station_id,
         "Raw_Temp": reading["temperature"],
         "Raw_Pres": reading["pressure"],
         "Raw_Hum": reading["humidity"],
@@ -407,7 +412,7 @@ with st.sidebar:
         st.rerun()
 
 if generate:
-    process_one_frame(scenario)
+    process_one_frame(scenario, station_id)
 
 # Batch analysis is separate from the live demonstration stream.
 st.header("Historical data intelligence")
@@ -597,6 +602,7 @@ if logs:
     st.dataframe(
         stream.sort_values("Timestamp", ascending=False),
         use_container_width=True,
+        hide_index=True,
     )
     st.download_button(
         "Download live telemetry CSV",
