@@ -439,6 +439,10 @@ with st.sidebar:
         ["AWS-PB-01 (Ludhiana)", "AWS-HP-04 (Shimla)", "AWS-RJ-09 (Jodhpur)"],
     )
     st.caption("Station labels are demonstration labels, not live connections.")
+    st.caption(
+        "Timestamped readings use elapsed-time checks and rolling drift analysis. "
+        "Without timestamps, the detector uses its per-observation fallback."
+    )
     with st.expander("Configure selected station sensor limits"):
         st.caption(
             "Editable prototype bounds for this station only. These defaults are "
