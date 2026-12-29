@@ -50,6 +50,7 @@ The historical batch workflow and telemetry simulator are intentionally separate
 - **Hybrid detection:** Combine physical-boundary and temporal checks with an Isolation Forest baseline model.
 - **Timestamp-aware detection:** Normalise sudden-change checks by elapsed time and flag non-increasing station timestamps.
 - **Gradual sensor-drift detection:** Fit a rolling trend over timestamped observations and flag sustained rates above configurable prototype limits.
+- **Visible detection diagnostics:** Show the selected station's active thresholds, timestamp-check status, ML baseline status, and drift-window requirements in the main dashboard. The simulator advances in virtual 10-minute steps so the gradual-drift scenario can be demonstrated without waiting in real time.
 - **Station-specific limits:** Edit temperature, pressure, and humidity bounds independently for each demonstration station.
 - **Demonstration scenarios:** Test a temperature spike, frozen sensor, out-of-range humidity, and gradual weather change.
 - **Estimated replacement values:** Display rolling-median estimates for flagged readings.

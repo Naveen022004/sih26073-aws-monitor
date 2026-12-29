@@ -278,6 +278,7 @@ def initialise(data):
     st.session_state.alert_log = []
     st.session_state.step = 0
     st.session_state.last_reading_by_station = {station_id: None for station_id in station_ids}
+    st.session_state.last_timestamp_by_station = {station_id: None for station_id in station_ids}
 
 
 def next_reading(scenario, station_id):
@@ -312,7 +313,15 @@ def next_reading(scenario, station_id):
 def process_one_frame(scenario, station_id):
     detector = st.session_state.station_detectors[station_id]
     reading = next_reading(scenario, station_id)
-    timestamp = pd.Timestamp.now(tz="UTC")
+    previous_timestamp = st.session_state.last_timestamp_by_station.get(station_id)
+    # The simulator advances in deterministic 10-minute steps so gradual
+    # drift can be demonstrated without waiting for real wall-clock time.
+    timestamp = (
+        previous_timestamp + pd.Timedelta(minutes=10)
+        if previous_timestamp is not None
+        else pd.Timestamp.now(tz="UTC")
+    )
+    st.session_state.last_timestamp_by_station[station_id] = timestamp
     result = detector.process_realtime_reading(reading, timestamp=timestamp)
     is_anomaly, severity, confidence, cause, explanation, healed = result
 
@@ -409,6 +418,10 @@ if "station_limits" not in st.session_state:
         }
         for station_id, detector in st.session_state.station_detectors.items()
     }
+if "last_timestamp_by_station" not in st.session_state:
+    st.session_state.last_timestamp_by_station = {
+        station_id: None for station_id in st.session_state.station_detectors
+    }
 
 with st.sidebar:
     st.markdown("### 📁 Historical data")
@@ -452,7 +465,7 @@ with st.sidebar:
     st.caption("Station labels are demonstration labels, not live connections.")
     st.caption(
         "Timestamped readings use elapsed-time checks and rolling drift analysis. "
-        "Without timestamps, the detector uses its per-observation fallback."
+        "The simulator advances by 10 virtual minutes per generated observation."
     )
     with st.expander("Configure selected station sensor limits"):
         st.caption(
@@ -501,6 +514,41 @@ with st.sidebar:
 
 if generate:
     process_one_frame(scenario, station_id)
+
+# Make the advanced detection features visible without requiring users to
+# discover them in the sidebar or infer them from a hidden detector class.
+st.subheader("Advanced detection engine")
+st.markdown(
+    "<div class=\"section-note\">Active configuration for the selected station. "
+    "The simulator advances in virtual 10-minute intervals to make temporal "
+    "checks and gradual drift observable during a short demo.</div>",
+    unsafe_allow_html=True,
+)
+active_detector = st.session_state.station_detectors[station_id]
+active_limits = st.session_state.station_limits[station_id]
+engine_cols = st.columns(4)
+engine_cols[0].metric("Timestamp checks", "Active", help="Elapsed-time normalised changes and timestamp ordering are evaluated.")
+engine_cols[1].metric(
+    "Drift window",
+    f"{active_detector.min_drift_points} / {active_detector.drift_window}",
+    help="Minimum timestamped observations required / rolling window size.",
+)
+engine_cols[2].metric("Station profile", station_id.split(" (")[0])
+engine_cols[3].metric("ML baseline", "Fitted" if active_detector.is_trained else "Not fitted")
+limits_view = pd.DataFrame(
+    [
+        {"Sensor": feature.title(), "Minimum": bounds[0], "Maximum": bounds[1]}
+        for feature, bounds in active_limits.items()
+    ]
+)
+with st.expander("View active station thresholds", expanded=True):
+    st.dataframe(limits_view, use_container_width=True, hide_index=True)
+st.info(
+    "To see gradual drift detection: select **Storm-front test (gradual valid change)** "
+    "in the sidebar and generate at least 6 readings for the same station. "
+    "The simulator advances by 10 minutes per reading; this is demonstration time, "
+    "not a real sensor sampling clock."
+)
 
 # Batch analysis is separate from the live demonstration stream.
 st.header("Historical data intelligence")
