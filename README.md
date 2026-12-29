@@ -54,6 +54,10 @@ The historical batch workflow and telemetry simulator are intentionally separate
 - **Complete export:** Download every analysed row with anomaly labels, explanations, estimated replacements, and original input fields.
 - **Live stream export:** Download the separate simulated telemetry session.
 - **Session audit trail:** Review flagged observations, severity, confidence, and explanations.
+- **Station-isolated simulation:** Each demonstration station maintains its own detector and temporal history so readings from different stations are not compared as one continuous sensor stream.
+- **Monitoring analytics:** Review session-wide alert counts, alert rates, station activity, and fault-category distribution.
+- **Alert workflow:** Filter alerts by station, review status, and severity; acknowledge reviewed alerts without altering detector results.
+- **Animated interface:** Subtle entrance animations respect the operating system's reduced-motion preference.
 
 ## How it works
 
@@ -71,7 +75,7 @@ The application now has two separate workflows:
 
 ### Live demonstration stream
 
-The **Generate next reading** control remains a separate simulated stream. It processes one demonstration observation per click and has its own telemetry export. It does not represent batch analysis of an uploaded file.
+The **Generate next reading** control remains a separate simulated stream. It processes one demonstration observation per click and has its own telemetry export. Each selectable demonstration station has an independent detector history. Session-wide analytics combine station activity, while the live sensor charts show the currently selected station. It does not represent batch analysis of an uploaded file.
 
 The scenario selector injects controlled test values; these are demonstrations, not faults collected from physical sensors.
 
@@ -184,7 +188,7 @@ Open the local URL printed in the terminal (usually http://localhost:8501).
 6. For the separate live demonstration, choose a station label and test scenario, then click **Generate next reading**.
 7. Use **Download live telemetry CSV** to export only the live demonstration session.
 
-The station labels are demonstration labels; they do not establish a connection to the named physical locations.
+The station labels are demonstration labels; they do not establish a connection to the named physical locations. Alert acknowledgement is an in-session review status only; it is not persisted to a database or external incident-management system.
 
 ## Limitations and responsible interpretation
 
