@@ -362,7 +362,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-if "detector" not in st.session_state:
+if "station_detectors" not in st.session_state:
     try:
         initialise(load_baseline())
         st.session_state.data_source = DEFAULT_DATA
