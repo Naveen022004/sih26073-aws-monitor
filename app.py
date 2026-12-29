@@ -35,6 +35,20 @@ COLUMN_ALIASES = {
 TIME_ALIASES = ["timestamp", "date", "datetime", "time", "observation_time"]
 STATION_ALIASES = ["station_id", "station", "station_code", "aws_id"]
 
+# Demonstration defaults only; operators should calibrate these with validated
+# station metadata and domain expertise before using real observations.
+STATION_DEFAULT_LIMITS = {
+    "AWS-PB-01 (Ludhiana)": {
+        "temperature": (-10.0, 55.0), "pressure": (900.0, 1050.0), "humidity": (0.0, 100.0),
+    },
+    "AWS-HP-04 (Shimla)": {
+        "temperature": (-20.0, 45.0), "pressure": (650.0, 1050.0), "humidity": (0.0, 100.0),
+    },
+    "AWS-RJ-09 (Jodhpur)": {
+        "temperature": (-5.0, 55.0), "pressure": (850.0, 1050.0), "humidity": (0.0, 100.0),
+    },
+}
+
 
 def load_baseline():
     """Load the bundled, separate reference dataset used to fit the ML model."""
@@ -113,14 +127,18 @@ def analyse_uploaded_csv(uploaded_file, baseline):
             str(station_value) if pd.notna(station_value) else "__single_station__"
         )
         if station_key not in detectors_by_station:
-            station_detector = AWSIntelligentDetector()
+            station_detector = AWSIntelligentDetector(
+                physical_limits=STATION_DEFAULT_LIMITS.get(
+                    station_key, AWSIntelligentDetector.DEFAULT_PHYSICAL_LIMITS
+                )
+            )
             station_detector.fit_baseline(
                 baseline[FEATURES].to_dict(orient="records")
             )
             # Keep the trained model, but do not compare the first uploaded row
             # with the final row of an unrelated bundled reference time series.
             # Temporal/frozen-sensor checks must use this station's uploaded rows.
-            station_detector.history = []
+            station_detector.reset_history()
             detectors_by_station[station_key] = station_detector
         detector = detectors_by_station[station_key]
         missing_features = [
@@ -136,6 +154,8 @@ def analyse_uploaded_csv(uploaded_file, baseline):
         }
 
         timestamp = source_row[timestamp_column] if timestamp_column else None
+        if timestamp is not None and pd.isna(timestamp):
+            timestamp = None
         station_id = station_value
 
         if missing_features:
@@ -154,6 +174,7 @@ def analyse_uploaded_csv(uploaded_file, baseline):
             healed = detector._impute(None)
             previous_by_station.pop(station_key, None)
             identical_runs[station_key] = 0
+            detector.reset_history()
         else:
             reading = {key: float(raw[key]) for key in FEATURES}
             previous_uploaded_reading = previous_by_station.get(station_key)
@@ -192,7 +213,7 @@ def analyse_uploaded_csv(uploaded_file, baseline):
                     cause,
                     explanation,
                     healed,
-                ) = detector.process_realtime_reading(reading)
+                ) = detector.process_realtime_reading(reading, timestamp=timestamp)
 
             previous_by_station[station_key] = reading
             identical_runs[station_key] = identical_run
@@ -238,13 +259,20 @@ def initialise(data):
         "AWS-RJ-09 (Jodhpur)",
     ]
     station_detectors = {}
+    station_limits = {}
     for station_id in station_ids:
-        detector = AWSIntelligentDetector()
+        limits = {
+            key: tuple(value)
+            for key, value in STATION_DEFAULT_LIMITS[station_id].items()
+        }
+        detector = AWSIntelligentDetector(physical_limits=limits)
         detector.fit_baseline(baseline_rows)
-        detector.history = []
+        detector.reset_history()
         station_detectors[station_id] = detector
+        station_limits[station_id] = limits
 
     st.session_state.station_detectors = station_detectors
+    st.session_state.station_limits = station_limits
     st.session_state.baseline = data
     st.session_state.stream_log = []
     st.session_state.alert_log = []
@@ -284,13 +312,14 @@ def next_reading(scenario, station_id):
 def process_one_frame(scenario, station_id):
     detector = st.session_state.station_detectors[station_id]
     reading = next_reading(scenario, station_id)
-    result = detector.process_realtime_reading(reading)
+    timestamp = pd.Timestamp.now(tz="UTC")
+    result = detector.process_realtime_reading(reading, timestamp=timestamp)
     is_anomaly, severity, confidence, cause, explanation, healed = result
 
     record = {
         "Alert_ID": f"ALT-{st.session_state.step:06d}",
         "Status": "Open" if is_anomaly else "Normal",
-        "Timestamp": pd.Timestamp.now(),
+        "Timestamp": timestamp,
         "Station_ID": station_id,
         "Raw_Temp": reading["temperature"],
         "Raw_Pres": reading["pressure"],
@@ -370,6 +399,17 @@ if "station_detectors" not in st.session_state:
         st.error(str(error))
         st.stop()
 
+# Migrate sessions created by an earlier dashboard version without discarding
+# their station histories or resetting the current monitoring session.
+if "station_limits" not in st.session_state:
+    st.session_state.station_limits = {
+        station_id: {
+            feature: tuple(detector.PHYSICAL_LIMITS[feature])
+            for feature in FEATURES
+        }
+        for station_id, detector in st.session_state.station_detectors.items()
+    }
+
 with st.sidebar:
     st.markdown("### 📁 Historical data")
     uploaded = st.file_uploader(
@@ -410,6 +450,40 @@ with st.sidebar:
         ["AWS-PB-01 (Ludhiana)", "AWS-HP-04 (Shimla)", "AWS-RJ-09 (Jodhpur)"],
     )
     st.caption("Station labels are demonstration labels, not live connections.")
+    st.caption(
+        "Timestamped readings use elapsed-time checks and rolling drift analysis. "
+        "Without timestamps, the detector uses its per-observation fallback."
+    )
+    with st.expander("Configure selected station sensor limits"):
+        st.caption(
+            "Editable prototype bounds for this station only. These defaults are "
+            "not certified meteorological limits."
+        )
+        selected_limits = st.session_state.station_limits[station_id]
+        edited_limits = {}
+        for feature in FEATURES:
+            lower_col, upper_col = st.columns(2)
+            current_low, current_high = selected_limits[feature]
+            with lower_col:
+                lower = st.number_input(
+                    f"{feature.title()} minimum",
+                    value=float(current_low),
+                    key=f"limit_{station_id}_{feature}_min",
+                )
+            with upper_col:
+                upper = st.number_input(
+                    f"{feature.title()} maximum",
+                    value=float(current_high),
+                    key=f"limit_{station_id}_{feature}_max",
+                )
+            edited_limits[feature] = (float(lower), float(upper))
+        if all(low < high for low, high in edited_limits.values()):
+            st.session_state.station_limits[station_id] = edited_limits
+            st.session_state.station_detectors[station_id].set_physical_limits(
+                edited_limits
+            )
+        else:
+            st.warning("Each minimum must be lower than its maximum. Previous limits remain active.")
     scenario = st.selectbox(
         "Next observation",
         [
