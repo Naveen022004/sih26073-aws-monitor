@@ -145,9 +145,9 @@ class DetectorInputValidationTests(unittest.TestCase):
         detector = AWSIntelligentDetector()
         first = {"temperature": 20, "pressure": 1010, "humidity": 55}
         detector.process_realtime_reading(first, timestamp="2026-01-01T00:00:00Z")
-        # 1 °C over 30 minutes is above the 0.5 °C interval limit.
+        # 2 °C over 30 minutes exceeds the 1.5 °C interval limit.
         result = detector.process_realtime_reading(
-            {"temperature": 21, "pressure": 1010, "humidity": 55},
+            {"temperature": 22, "pressure": 1010, "humidity": 55},
             timestamp="2026-01-01T00:30:00Z",
         )
         self.assertTrue(result[0])
